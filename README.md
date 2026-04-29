@@ -1,9 +1,16 @@
 # SmartLink — Cloud-Native Multi-Tenant Link Management Platform
 
-> Python · Flask · PostgreSQL · Redis · Docker · Kubernetes
+> Python · Flask · PostgreSQL · Redis · Docker 
 
 ---
 
+## ✨ Features
+- URL Shortening
+- Analytics Dashboard
+- JWT Authentication
+- Multi-Tenant Architecture
+- Dockerized Deployment
+  
 ## 1. Architecture Overview
 
 ### Design Decision: Modular Monolith (not Microservices)
