@@ -1,0 +1,114 @@
+version: "3.9"
+
+# ── Networks ───────────────────────────────────────────────────────────────────
+networks:
+  smartlink-net:
+    driver: bridge
+
+# ── Volumes ────────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  redis_data:
+  pgadmin_data:
+
+services:
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartlink_postgres
+    environment:
+      POSTGRES_DB:       smartlink
+      POSTGRES_USER:     smartlink
+      POSTGRES_PASSWORD: smartlink
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - smartlink-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartlink"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── pgAdmin ───────────────────────────────────────────────────────────────────
+  # Open http://localhost:5050
+  # Login: admin@smartlink.dev / admin
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: smartlink_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL:               admin@smartlink.dev
+      PGADMIN_DEFAULT_PASSWORD:            admin
+      PGADMIN_CONFIG_SERVER_MODE:          "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./scripts/pgadmin-servers.json:/pgadmin4/servers.json
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - smartlink-net
+
+  # ── Redis ─────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: smartlink_redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - smartlink-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── Flask API ─────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: smartlink_api
+    command: python run.py
+    environment:
+      DATABASE_URL:   postgresql://smartlink:smartlink@postgres:5432/smartlink
+      REDIS_URL:      redis://redis:6379/0
+      JWT_SECRET_KEY: local-dev-secret-change-in-prod
+      BASE_URL:       http://localhost
+      FLASK_ENV:      development
+      FLASK_DEBUG:    "1"
+    volumes:
+      - .:/app
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - smartlink-net
+
+  # ── Nginx ─────────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: smartlink_nginx
+    volumes:
+      - ./nginx/nginx.dev.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend:/usr/share/nginx/html:ro
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    networks:
+      - smartlink-net

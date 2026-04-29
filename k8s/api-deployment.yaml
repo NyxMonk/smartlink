@@ -1,0 +1,152 @@
+# ── Namespace ──────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: smartlink
+
+---
+# ── Secret (in production, use Sealed Secrets or Vault) ───────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: smartlink-secrets
+  namespace: smartlink
+type: Opaque
+stringData:
+  DATABASE_URL:    "postgresql://smartlink:CHANGEME@postgres-svc:5432/smartlink"
+  REDIS_URL:       "redis://redis-svc:6379/0"
+  JWT_SECRET_KEY:  "CHANGE-THIS-TO-A-64-CHAR-RANDOM-STRING-IN-PRODUCTION"
+
+---
+# ── ConfigMap (non-sensitive config) ──────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smartlink-config
+  namespace: smartlink
+data:
+  BASE_URL:    "https://lnk.yourdomain.com"
+  FLASK_ENV:   "production"
+
+---
+# ── API Deployment ─────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smartlink-api
+  namespace: smartlink
+  labels:
+    app: smartlink-api
+spec:
+  replicas: 3           # horizontal scaling — start with 3, autoscale later
+  selector:
+    matchLabels:
+      app: smartlink-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0  # zero-downtime deploys
+  template:
+    metadata:
+      labels:
+        app: smartlink-api
+    spec:
+      containers:
+        - name: api
+          image: your-registry/smartlink-api:latest   # replace with your image
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: smartlink-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: smartlink-secrets
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: smartlink-secrets
+                  key: REDIS_URL
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: smartlink-secrets
+                  key: JWT_SECRET_KEY
+          resources:
+            requests:
+              cpu:    "100m"
+              memory: "128Mi"
+            limits:
+              cpu:    "500m"
+              memory: "512Mi"
+          # ── Health probes ────────────────────────────────────────────────────
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 3
+      # Spread pods across nodes for HA
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: smartlink-api
+
+---
+# ── API Service ────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: smartlink-api-svc
+  namespace: smartlink
+spec:
+  selector:
+    app: smartlink-api
+  ports:
+    - port: 80
+      targetPort: 5000
+  type: ClusterIP
+
+---
+# ── HorizontalPodAutoscaler ────────────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: smartlink-api-hpa
+  namespace: smartlink
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: smartlink-api
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80

@@ -1,0 +1,19 @@
+{
+  "Servers": {
+    "1": {
+      "Name":            "SmartLink DB",
+      "Group":           "Servers",
+      "Host":            "postgres",
+      "Port":            5432,
+      "MaintenanceDB":   "smartlink",
+      "Username":        "smartlink",
+      "Password":        "smartlink",
+      "SSLMode":         "prefer",
+      "SavePassword":    true,
+      "ConnectionParameters": {
+        "sslmode": "prefer",
+        "connect_timeout": 10
+      }
+    }
+  }
+}

@@ -1,0 +1,97 @@
+# ── Ingress (NGINX Ingress Controller) ────────────────────────────────────────
+# Prerequisites:
+#   kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/
+#                   controller-v1.10.1/deploy/static/provider/cloud/deploy.yaml
+#
+# TLS: cert-manager is recommended for automatic Let's Encrypt certs
+#   kubectl apply -f https://github.com/cert-manager/cert-manager/releases/
+#                   download/v1.14.5/cert-manager.yaml
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: smartlink-ingress
+  namespace: smartlink
+  annotations:
+    # NGINX-specific tuning
+    nginx.ingress.kubernetes.io/proxy-body-size:       "1m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout:    "30"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+
+    # Rate limiting at ingress level (first line of defense)
+    nginx.ingress.kubernetes.io/limit-rps:             "50"
+    nginx.ingress.kubernetes.io/limit-connections:     "20"
+
+    # TLS redirect
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+
+    # cert-manager auto TLS (comment out if managing certs manually)
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+
+    # CORS (allow frontend domains)
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://app.yourdomain.com"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PATCH, DELETE, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "Authorization, Content-Type"
+
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - lnk.yourdomain.com
+      secretName: smartlink-tls   # cert-manager will populate this
+  rules:
+    - host: lnk.yourdomain.com
+      http:
+        paths:
+          # All traffic to the Flask API (handles both /api/* and /{alias})
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: smartlink-api-svc
+                port:
+                  number: 80
+
+---
+# ── NetworkPolicy — Restrict pod-to-pod traffic ────────────────────────────────
+# Only the API pods can talk to Postgres and Redis.
+# This is a critical security control in a multi-tenant system.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-network-policy
+  namespace: smartlink
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: smartlink-api   # ONLY the API pods
+      ports:
+        - port: 5432
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-network-policy
+  namespace: smartlink
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: smartlink-api
+      ports:
+        - port: 6379
